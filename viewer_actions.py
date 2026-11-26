@@ -1,0 +1,188 @@
+# -*- coding: utf-8 -*-
+"""Зритель для GitHub Actions: крутит ролики из videos.txt в headless-CamoFox.
+
+Отличия от ПК-версии: принимает согласие куки, если YouTube его показал.
+Логи идут в stdout — видны в логах Actions.
+"""
+import json
+import os
+import random
+import sys
+import time
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+FOX = "http://127.0.0.1:9377"
+USER = "viewer1"
+SESSION = "yt"
+VIDEOS = os.path.join(BASE, "videos.txt")
+
+MUTED = True
+
+
+def api(path, body=None, timeout=30):
+    url = FOX + path
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers,
+                                     method="POST")
+    else:
+        req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", errors="ignore"))
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def log(msg):
+    print("%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg), flush=True)
+
+
+def read_videos():
+    urls = []
+    try:
+        with open(VIDEOS, "r", encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.split("#")[0].strip()
+                if line.startswith("http"):
+                    urls.append(line)
+    except FileNotFoundError:
+        pass
+    seen, uniq = set(), []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            uniq.append(u)
+    return uniq
+
+
+def pick_ref(snap, pattern):
+    import re
+    for line in snap.splitlines():
+        if re.search(pattern, line):
+            m = re.search(r"\[(e\d+)\]", line)
+            if m:
+                return m.group(1)
+    return None
+
+
+def server_ok():
+    h = api("/health", timeout=8)
+    return bool(h.get("ok"))
+
+
+def open_tab(url):
+    tabs = api("/tabs?userId=%s&sessionKey=%s" % (USER, SESSION))
+    if isinstance(tabs, dict):
+        for t in tabs.get("tabs", []):
+            return t.get("tabId")
+    d = api("/tabs", {"userId": USER, "sessionKey": SESSION, "url": url},
+            timeout=60)
+    return d.get("tabId")
+
+
+def snap(tab_id):
+    return api("/tabs/%s/snapshot?userId=%s" % (tab_id, USER),
+               timeout=30).get("snapshot", "")
+
+
+def click(tab_id, pattern):
+    ref = pick_ref(snap(tab_id), pattern)
+    if not ref:
+        return False
+    d = api("/tabs/%s/click" % tab_id, {"userId": USER, "ref": ref})
+    return bool(d.get("ok"))
+
+
+def accept_consent(tab_id, s):
+    # экран согласия куки (у датацентровых IP иногда показывается)
+    for pat in (r'button "Accept all"', r'"Accept all"',
+                r'button "Accept the use of restrictive cookies"',
+                r'button "Agree"'):
+        if pick_ref(s, pat):
+            if click(tab_id, pat):
+                log("согласие куки принято")
+            time.sleep(4)
+            return snap(tab_id)
+    return s
+
+
+def main():
+    if not server_ok():
+        log("[!] CamoFox (9377) не отвечает")
+        sys.exit(1)
+
+    videos = read_videos()
+    if not videos:
+        log("[!] videos.txt пуст")
+        sys.exit(1)
+    log("роликов в списке: %d" % len(videos))
+
+    order = list(videos)
+    idx = 0
+    opens_in_session = 0
+    session_end = time.time() + 60 * 60
+    log("сессия #1: 60 мин")
+
+    while True:
+        if time.time() >= session_end:
+            log("перерыв 10 мин")
+            time.sleep(600)
+            log("новая сессия: 60 мин")
+            session_end = time.time() + 3600
+            opens_in_session = 0
+
+        url = order[idx % len(order)]
+        log("ролик %d/%d: %s" % (idx % len(order) + 1, len(order), url))
+        tab = open_tab(url)
+        tab_id = tab.get("tabId") if isinstance(tab, dict) else None
+        if not tab_id:
+            log("[!] вкладка не открылась — пауза 30с")
+            time.sleep(30)
+            continue
+        idx += 1
+        opens_in_session += 1
+
+        time.sleep(12)
+        s = snap(tab_id)
+        s = accept_consent(tab_id, s)
+        if pick_ref(s, r'button "Play"'):
+            if click(tab_id, r'button "Play"'):
+                log("Play нажат — видео пошло")
+            time.sleep(5)
+        if MUTED and pick_ref(s, r'"Unmute \(m\)"'):
+            click(tab_id, r'"Unmute \(m\)"')
+            log("звук выключен")
+
+        r = random.random()
+        if r < 0.30:
+            watch = random.uniform(10, 22)
+        elif r < 0.70:
+            watch = random.uniform(25, 60)
+        elif r < 0.90:
+            watch = random.uniform(60, 120)
+        else:
+            watch = random.uniform(120, 200)
+        log("смотрю %.0f сек" % watch)
+        time.sleep(watch)
+
+        if random.random() < 0.15:
+            log("пересматриваю тот же ролик")
+            idx -= 1
+        elif random.random() < 0.25:
+            log("гуляю по ленте...")
+            time.sleep(random.uniform(20, 60))
+
+        if opens_in_session >= 10:
+            log("чистка вкладок")
+            api("/stop", {"userId": USER})
+            time.sleep(5)
+            opens_in_session = 0
+
+
+if __name__ == "__main__":
+    main()

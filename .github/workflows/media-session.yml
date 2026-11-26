@@ -1,0 +1,80 @@
+name: media-session
+
+# Каждые 6 часов поднимается свежая машина (новый IP + новый отпечаток)
+# и смотрит ролики ~5.7 часов. В публичном репо минуты не списываются.
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch: {}
+
+# одна сессия за раз; новый запуск не рвёт текущий
+concurrency:
+  group: media-session
+  cancel-in-progress: false
+
+jobs:
+  viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Установка CamoFox + движка Camoufox
+        run: |
+          npm i camofox-browser@2.5.0 --no-audit --no-fund
+          node node_modules/camofox-browser/bin/install-browser.js || true
+          # наш патч: geoip-валидация ломается с прокси — выключаем
+          sed -i 's/geoip: true,/geoip: false,/' node_modules/camoufox-js/dist/__main__.js
+          grep -c "geoip: false" node_modules/camoufox-js/dist/__main__.js
+
+      - name: Системные библиотеки Firefox
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0t64 libdbus-glib-1-2 libxt6 libasound2t64 \
+            libx11-xcb1 libdrm2 libgbm1 libxcomposite1 libxcursor1 \
+            libxdamage1 libxfixes3 libxi6 libxrandr2 libxrender1 \
+            libxss1 libxtst6 libnss3 libnspr4 libatk1.0-0t64 \
+            libatk-bridge2.0-0t64 libcups2t64 libpango-1.0-0 \
+            libpangocairo-1.0-0 libxkbcommon0 libxshmfence1 \
+            fonts-freefont-ttf fonts-liberation fonts-noto-color-emoji \
+            fontconfig ca-certificates bzip2
+
+      - name: Приватные прокси (из секрета WEBSHARE_PROXIES)
+        env:
+          WEBSHARE_PROXIES: ${{ secrets.WEBSHARE_PROXIES }}
+        run: |
+          if [ -n "$WEBSHARE_PROXIES" ]; then
+            printf '%s\n' "$WEBSHARE_PROXIES" > proxies_webshare.txt
+            echo "webshare: $(wc -l < proxies_webshare.txt) строк"
+          else
+            echo "секрет WEBSHARE_PROXIES не задан — работаем на публичных"
+          fi
+
+      - name: Ротатор прокси (18080)
+        run: |
+          nohup python3 proxy_rotator.py > rotator.log 2>&1 &
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -s http://127.0.0.1:18080/health | grep -q ok; then ok=1; break; fi
+            sleep 2
+          done
+          [ -n "$ok" ] || { echo "ротатор не поднялся"; tail -20 rotator.log; exit 1; }
+
+      - name: CamoFox сервер (9377)
+        run: |
+          PROXY_HOST=127.0.0.1 PROXY_PORT=18080 PORT=9377 \
+            nohup node node_modules/camofox-browser/dist/src/server.js > camofox.log 2>&1 &
+          ok=""
+          for i in $(seq 1 60); do
+            if curl -s http://127.0.0.1:9377/health | grep -q ok; then ok=1; break; fi
+            sleep 2
+          done
+          [ -n "$ok" ] || { echo "camofox не поднялся"; tail -40 camofox.log; exit 1; }
+
+      - name: Зритель — смотрит ролики до конца задачи
+        run: python3 -u viewer_actions.py
