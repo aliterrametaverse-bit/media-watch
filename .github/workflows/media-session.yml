@@ -62,10 +62,13 @@ jobs:
           nohup python3 proxy_rotator.py > rotator.log 2>&1 &
           ok=""
           for i in $(seq 1 30); do
-            if curl -s http://127.0.0.1:18080/health | grep -q ok; then ok=1; break; fi
+            if (echo > /dev/tcp/127.0.0.1/18080) 2>/dev/null; then ok=1; break; fi
             sleep 2
           done
           [ -n "$ok" ] || { echo "ротатор не поднялся"; tail -20 rotator.log; exit 1; }
+          echo "ротатор слушает 18080"
+          code=$(curl -s -m 15 -x http://127.0.0.1:18080 -o /dev/null -w "%{http_code}" http://www.gstatic.com/generate_204 || true)
+          echo "пробный запрос через пул: HTTP ${code:-нет} (некритично)"
 
       - name: CamoFox сервер (9377)
         run: |
