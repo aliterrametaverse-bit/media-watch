@@ -82,4 +82,38 @@ jobs:
           [ -n "$ok" ] || { echo "camofox не поднялся"; tail -40 camofox.log; exit 1; }
 
       - name: Зритель — смотрит ролики до конца задачи
-        run: python3 -u viewer_actions.py
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          rm -f alive viewer.log
+          python3 -u viewer_actions.py > viewer.log 2>&1 &
+          stall=0
+          minute=0
+          while pgrep -f viewer_actions.py > /dev/null; do
+            sleep 60
+            minute=$((minute+1))
+            if [ -f alive ]; then
+              age=$(( $(date +%s) - $(stat -c %Y alive) ))
+            else
+              age=9999
+            fi
+            echo "[контроль $minute мин] пульс: ${age}с назад | строк: $(wc -l < viewer.log)"
+            tail -n 3 viewer.log || true
+            if [ "$age" -gt 300 ]; then
+              stall=$((stall+1))
+              echo "[контроль] нет пульса $stall раз(а)"
+              if [ "$stall" -ge 3 ]; then
+                echo "=== зритель завис — полный лог ==="
+                cat viewer.log
+                pkill -f viewer_actions.py
+                exit 1
+              fi
+            else
+              stall=0
+            fi
+            if [ $((minute % 10)) -eq 0 ]; then
+              python3 gist_status.py viewer.log || true
+            fi
+          done
+          echo "зритель завершился"
+          tail -n 20 viewer.log

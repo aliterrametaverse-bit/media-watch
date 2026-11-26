@@ -111,6 +111,17 @@ def accept_consent(tab_id, s):
     return s
 
 
+ALIVE = os.path.join(BASE, "alive")
+
+
+def beat():
+    try:
+        with open(ALIVE, "w") as f:
+            f.write(str(time.time()))
+    except OSError:
+        pass
+
+
 def main():
     if not server_ok():
         log("[!] CamoFox (9377) не отвечает")
@@ -129,9 +140,12 @@ def main():
     log("сессия #1: 60 мин")
 
     while True:
+        beat()
         if time.time() >= session_end:
             log("перерыв 10 мин")
-            time.sleep(600)
+            for _ in range(10):
+                time.sleep(60)
+                beat()
             log("новая сессия: 60 мин")
             session_end = time.time() + 3600
             opens_in_session = 0
@@ -150,6 +164,10 @@ def main():
         time.sleep(12)
         s = snap(tab_id)
         s = accept_consent(tab_id, s)
+        if "Video unavailable" in s or "Видео недоступно" in s:
+            log("[!] ролик недоступен — беру следующий")
+            time.sleep(3)
+            continue
         if pick_ref(s, r'button "Play"'):
             if click(tab_id, r'button "Play"'):
                 log("Play нажат — видео пошло")
