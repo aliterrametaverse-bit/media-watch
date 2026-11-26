@@ -210,8 +210,12 @@ def main():
         url = order[idx % len(order)]
         log("ролик %d/%d: %s" % (idx % len(order) + 1, len(order), url))
         tab = open_tab(url)
-        tab_id = tab.get("tabId") if isinstance(tab, dict) else None
-        if not tab_id:
+        # open_tab возвращает строку tabId при успехе и dict с ошибкой при провале
+        if isinstance(tab, str) and tab:
+            tab_id = tab
+        elif isinstance(tab, dict) and tab.get("tabId"):
+            tab_id = tab["tabId"]
+        else:
             err = json.dumps(tab, ensure_ascii=False)[:300] if isinstance(tab, dict) else "?"
             log("[!] вкладка не открылась: %s" % err)
             log("меняю прокси и повторяю через 15с")
