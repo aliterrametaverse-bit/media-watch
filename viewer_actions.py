@@ -155,7 +155,16 @@ def main():
         tab = open_tab(url)
         tab_id = tab.get("tabId") if isinstance(tab, dict) else None
         if not tab_id:
-            log("[!] вкладка не открылась — пауза 30с")
+            err = json.dumps(tab, ensure_ascii=False)[:300] if isinstance(tab, dict) else "?"
+            log("[!] вкладка не открылась: %s" % err)
+            try:
+                with open(os.path.join(BASE, "camofox.log"),
+                          encoding="utf-8", errors="ignore") as f:
+                    tail = f.read()[-800:]
+                for ln in tail.splitlines()[-6:]:
+                    log("server| %s" % ln)
+            except OSError:
+                pass
             time.sleep(30)
             continue
         idx += 1

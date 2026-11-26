@@ -28,10 +28,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm i camofox-browser@2.5.0 --no-audit --no-fund
-          node node_modules/camofox-browser/bin/install-browser.js || true
+          node node_modules/camofox-browser/bin/install-browser.js
           # наш патч: geoip-валидация ломается с прокси — выключаем
           sed -i 's/geoip: true,/geoip: false,/' node_modules/camoufox-js/dist/__main__.js
           grep -c "geoip: false" node_modules/camoufox-js/dist/__main__.js
+          ENGINE_DIR=$(node -e "import('camoufox-js/dist/pkgman.js').then(m=>console.log(m.INSTALL_DIR))")
+          echo "engine dir: $ENGINE_DIR"
+          ls -la "$ENGINE_DIR" | head -8
+          echo "=== пробный запуск движка ==="
+          timeout 25 "$ENGINE_DIR/camoufox-bin" --version || echo "camoufox-bin не отвечает (код $?)"
 
       - name: Системные библиотеки Firefox
         run: |
@@ -42,7 +47,9 @@ jobs:
             libxdamage1 libxfixes3 libxi6 libxrandr2 libxrender1 \
             libxss1 libxtst6 libnss3 libnspr4 libatk1.0-0t64 \
             libatk-bridge2.0-0t64 libcups2t64 libpango-1.0-0 \
-            libpangocairo-1.0-0 libxkbcommon0 libxshmfence1 \
+            libpangocairo-1.0-0 libpangoft2-1.0-0 libcairo2 \
+            libdbus-1-3 libxext6 libxcb1 libglib2.0-0t64 \
+            libxkbcommon0 libxshmfence1 \
             fonts-freefont-ttf fonts-liberation fonts-noto-color-emoji \
             fontconfig ca-certificates bzip2
 
@@ -115,5 +122,6 @@ jobs:
               python3 gist_status.py viewer.log || true
             fi
           done
-          echo "зритель завершился"
-          tail -n 20 viewer.log
+          echo "зритель завершился сам — это ненормально, роняю задачу"
+          tail -n 30 viewer.log
+          exit 1
