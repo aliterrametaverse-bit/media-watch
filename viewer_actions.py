@@ -132,7 +132,14 @@ def open_tab(url):
     tabs = api("/tabs?userId=%s&sessionKey=%s" % (USER, SESSION))
     if isinstance(tabs, dict):
         for t in tabs.get("tabs", []):
-            return t.get("tabId")
+            tid = t.get("tabId")
+            cur = t.get("url") or ""
+            # реальный переход на новый ролик, а не пере-снапшот старого
+            if tid and url not in cur:
+                api("/tabs/%s/navigate" % tid, {"userId": USER, "url": url},
+                    timeout=90)
+                time.sleep(8)
+            return tid
     d = api("/tabs", {"userId": USER, "sessionKey": SESSION, "url": url},
             timeout=150)
     if isinstance(d, dict) and d.get("tabId"):
@@ -237,8 +244,14 @@ def main():
         s = snap(tab_id)
         s = accept_consent(tab_id, s)
         if "Video unavailable" in s or "Видео недоступно" in s:
-            log("[!] ролик недоступен — беру следующий")
-            time.sleep(3)
+            log("[!] ролик недоступен на этом IP — меняю прокси")
+            rotate()
+            time.sleep(5)
+            continue
+        if "not a bot" in s or "не робот" in s.lower() or "confirm you" in s.lower():
+            log("[!] бот-чек YouTube на этом IP — меняю прокси")
+            rotate()
+            time.sleep(5)
             continue
         if pick_ref(s, r'button "Play"'):
             if click(tab_id, r'button "Play"'):
