@@ -24,6 +24,8 @@ jobs:
           node-version: '22'
 
       - name: Установка CamoFox + движка Camoufox
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm i camofox-browser@2.5.0 --no-audit --no-fund
           node node_modules/camofox-browser/bin/install-browser.js || true
