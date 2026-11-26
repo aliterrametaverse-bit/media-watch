@@ -75,14 +75,69 @@ def server_ok():
     return bool(h.get("ok"))
 
 
+def engine_check():
+    try:
+        import subprocess
+        r = subprocess.run(
+            ["node", "-e",
+             "import('camoufox-js/dist/pkgman.js').then(m=>console.log(m.INSTALL_DIR))"],
+            capture_output=True, text=True, timeout=30)
+        d = r.stdout.strip()
+        exe = os.path.join(d, "camoufox-bin")
+        if os.path.exists(exe):
+            log("движок на месте: %s (%d байт)" % (d, os.path.getsize(exe)))
+        else:
+            log("[!] camoufox-bin НЕ найден в %s" % d)
+    except Exception as e:
+        log("[!] проверка движка не удалась: %s" % e)
+
+
+def rotate():
+    """Принудительная смена прокси в ротаторе (rotate.local через сам прокси)."""
+    try:
+        ph = urllib.request.ProxyHandler({"http": "http://127.0.0.1:18080"})
+        opener = urllib.request.build_opener(ph)
+        opener.open("http://rotate.local/rotate", timeout=20)
+        return True
+    except Exception:
+        return False
+
+
+def proxy_test():
+    """Проверка: идёт ли трафик через ротатор прямо сейчас."""
+    try:
+        ph = urllib.request.ProxyHandler({"http": "http://127.0.0.1:18080"})
+        opener = urllib.request.build_opener(ph)
+        r = opener.open("http://www.gstatic.com/generate_204", timeout=25)
+        log("прокси-тест: HTTP %s — пул живой" % getattr(r, "status", "?"))
+        return True
+    except Exception as e:
+        log("прокси-тест провален: %s" % e)
+        return False
+
+
+def ensure_proxy():
+    """Прогнать тест; на провале — сменить прокси и повторить (до 6 раз)."""
+    for attempt in range(1, 7):
+        if proxy_test():
+            return True
+        log("меняю прокси (попытка %d)" % attempt)
+        rotate()
+        time.sleep(5)
+    log("[!] живого прокси в пуле не нашлось за 6 попыток")
+    return False
+
+
 def open_tab(url):
     tabs = api("/tabs?userId=%s&sessionKey=%s" % (USER, SESSION))
     if isinstance(tabs, dict):
         for t in tabs.get("tabs", []):
             return t.get("tabId")
     d = api("/tabs", {"userId": USER, "sessionKey": SESSION, "url": url},
-            timeout=60)
-    return d.get("tabId")
+            timeout=150)
+    if isinstance(d, dict) and d.get("tabId"):
+        return d.get("tabId")
+    return d if isinstance(d, dict) else {"raw": str(d)[:200]}
 
 
 def snap(tab_id):
@@ -132,6 +187,8 @@ def main():
         log("[!] videos.txt пуст")
         sys.exit(1)
     log("роликов в списке: %d" % len(videos))
+    engine_check()
+    ensure_proxy()
 
     order = list(videos)
     idx = 0
@@ -157,15 +214,17 @@ def main():
         if not tab_id:
             err = json.dumps(tab, ensure_ascii=False)[:300] if isinstance(tab, dict) else "?"
             log("[!] вкладка не открылась: %s" % err)
+            log("меняю прокси и повторяю через 15с")
+            rotate()
             try:
                 with open(os.path.join(BASE, "camofox.log"),
                           encoding="utf-8", errors="ignore") as f:
                     tail = f.read()[-800:]
-                for ln in tail.splitlines()[-6:]:
+                for ln in tail.splitlines()[-4:]:
                     log("server| %s" % ln)
             except OSError:
                 pass
-            time.sleep(30)
+            time.sleep(15)
             continue
         idx += 1
         opens_in_session += 1
